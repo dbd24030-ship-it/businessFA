@@ -54,6 +54,16 @@ function App() {
   const [txSearch, setTxSearch] = useState("");
   const [txKindFilter, setTxKindFilter] = useState<"all" | "income" | "expense">("all");
   const [deletingTransactionId, setDeletingTransactionId] = useState("");
+  const [showInvoiceForm, setShowInvoiceForm] = useState(false);
+  const [savingInvoice, setSavingInvoice] = useState(false);
+  const [editingInvoiceId, setEditingInvoiceId] = useState("");
+  const [invoiceKind, setInvoiceKind] = useState<"receivable" | "payable">("receivable");
+  const [invoiceParty, setInvoiceParty] = useState("");
+  const [invoiceNumber, setInvoiceNumber] = useState("");
+  const [invoiceAmount, setInvoiceAmount] = useState("");
+  const [invoicePaid, setInvoicePaid] = useState("0");
+  const [invoiceIssueDate, setInvoiceIssueDate] = useState(new Date().toISOString().slice(0, 10));
+  const [invoiceDueDate, setInvoiceDueDate] = useState("");
 
   const selectedBusiness = workspaces.find((item) => item.id === selectedBusinessId);
   const currency = selectedBusiness?.currency_code || "INR";
@@ -196,6 +206,79 @@ function App() {
     setDeletingTransactionId("");
   }
 
+  function resetInvoiceForm() {
+    setEditingInvoiceId("");
+    setInvoiceKind("receivable");
+    setInvoiceParty("");
+    setInvoiceNumber("");
+    setInvoiceAmount("");
+    setInvoicePaid("0");
+    setInvoiceIssueDate(new Date().toISOString().slice(0, 10));
+    setInvoiceDueDate("");
+  }
+
+  function startEditingInvoice(item: Invoice) {
+    setEditingInvoiceId(item.id);
+    setInvoiceKind(item.kind);
+    setInvoiceParty(item.counterparty_name || "");
+    setInvoiceNumber(item.invoice_number || "");
+    setInvoiceAmount(String(item.amount));
+    setInvoicePaid(String(item.amount_paid));
+    setInvoiceIssueDate(item.issue_date || new Date().toISOString().slice(0, 10));
+    setInvoiceDueDate(item.due_date || "");
+    setShowInvoiceForm(true);
+    setError("");
+  }
+
+  async function handleSaveInvoice(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selectedBusinessId) return;
+    const amount = Number(invoiceAmount);
+    const amountPaid = Number(invoicePaid || 0);
+    if (!invoiceParty.trim()) { setError("Enter the customer or supplier name."); return; }
+    if (!Number.isFinite(amount) || amount <= 0) { setError("Invoice amount must be greater than zero."); return; }
+    if (!Number.isFinite(amountPaid) || amountPaid < 0 || amountPaid > amount) {
+      setError("Amount paid must be between zero and the invoice amount.");
+      return;
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    const status = amountPaid >= amount ? "paid" : amountPaid > 0 ? "part_paid" : invoiceDueDate && invoiceDueDate < today ? "overdue" : "pending";
+    setSavingInvoice(true);
+    setError("");
+    const payload = {
+      business_id: selectedBusinessId,
+      kind: invoiceKind,
+      counterparty_name: invoiceParty.trim(),
+      invoice_number: invoiceNumber.trim() || null,
+      amount,
+      amount_paid: amountPaid,
+      issue_date: invoiceIssueDate || null,
+      due_date: invoiceDueDate || null,
+      status,
+    };
+    const result = editingInvoiceId
+      ? await supabase.from("invoices").update(payload).eq("id", editingInvoiceId).eq("business_id", selectedBusinessId)
+      : await supabase.from("invoices").insert(payload);
+    if (result.error) {
+      setError(result.error.message);
+    } else {
+      setShowInvoiceForm(false);
+      resetInvoiceForm();
+      await loadBusinessData(selectedBusinessId);
+    }
+    setSavingInvoice(false);
+  }
+
+  async function handleDeleteInvoice(item: Invoice) {
+    if (!window.confirm("Delete this invoice or bill? This removes its outstanding balance from the dashboard.")) return;
+    setDeletingTransactionId(item.id);
+    setError("");
+    const { error: deleteError } = await supabase.from("invoices").delete().eq("id", item.id).eq("business_id", selectedBusinessId);
+    if (deleteError) setError(deleteError.message);
+    else await loadBusinessData(selectedBusinessId);
+    setDeletingTransactionId("");
+  }
+
   async function handleSignOut() {
     const { error: signOutError } = await supabase.auth.signOut();
     if (signOutError) setError(signOutError.message);
@@ -296,7 +379,22 @@ function App() {
               </tr>)}</tbody></table></div> : transactions.length ? <EmptyState title="No matching transactions" copy="Try a different search term or transaction type." /> : <EmptyState title="Your transaction list is empty" copy="Start with a real income or expense. Invoices and expected payments belong in receivables and payables, not here." action="Add first transaction" onAction={() => { resetTransactionForm(); setShowTransactionForm(true); }} />}
             </section>
           </>}
-          {page === "Receivables & Payables" && !loadingData && <><div className="section-intro"><div><h2>Money owed to and by your business</h2><p>Track invoices separately from money already received or paid.</p></div></div><div className="metric-grid two-metrics"><MetricCard label="Outstanding receivables" value={money(metrics.receivable, currency)} note="Expected from customers" icon={<ArrowDownLeft size={18} />} tone="green" /><MetricCard label="Outstanding payables" value={money(metrics.payable, currency)} note="Due to suppliers and others" icon={<ArrowUpRight size={18} />} tone="amber" /></div><section className="panel data-panel"><div className="panel-heading"><div><h3>Invoices and bills</h3><p>Outstanding amounts are calculated as invoice amount less amount paid.</p></div></div>{invoices.length ? <div className="table-wrap"><table><thead><tr><th>PARTY</th><th>REFERENCE</th><th>TYPE</th><th>DUE DATE</th><th>STATUS</th><th className="align-right">BALANCE</th></tr></thead><tbody>{invoices.map((item) => <tr key={item.id}><td><strong>{item.counterparty_name || "—"}</strong></td><td>{item.invoice_number || "—"}</td><td>{item.kind}</td><td>{item.due_date || "—"}</td><td><span className="status-pill">{item.status.replace("_", " ")}</span></td><td className="align-right"><strong>{money(Number(item.amount) - Number(item.amount_paid), currency)}</strong></td></tr>)}</tbody></table></div> : <EmptyState title="No invoices or bills yet" copy="When we add invoice entry, customer dues and supplier commitments will appear here." />}</section></>}
+          {page === "Receivables & Payables" && !loadingData && <><div className="section-intro"><div><h2>Money owed to and by your business</h2><p>Track invoices separately from money already received or paid.</p></div><button className="primary-button" onClick={() => { resetInvoiceForm(); setShowInvoiceForm((value) => !value); }}><Plus size={16} /> Add invoice or bill</button></div><div className="metric-grid two-metrics"><MetricCard label="Outstanding receivables" value={money(metrics.receivable, currency)} note="Expected from customers" icon={<ArrowDownLeft size={18} />} tone="green" /><MetricCard label="Outstanding payables" value={money(metrics.payable, currency)} note="Due to suppliers and others" icon={<ArrowUpRight size={18} />} tone="amber" /></div>
+            {showInvoiceForm && <form className="transaction-form panel" onSubmit={handleSaveInvoice}>
+              <div className="form-title"><h3>{editingInvoiceId ? "Edit invoice or bill" : "New invoice or bill"}</h3><button type="button" className="icon-button" onClick={() => { setShowInvoiceForm(false); resetInvoiceForm(); }}><X size={16} /></button></div>
+              <div className="form-grid">
+                <div><label>Record type</label><select value={invoiceKind} onChange={(event) => setInvoiceKind(event.target.value as "receivable" | "payable")}><option value="receivable">Customer invoice — money owed to you</option><option value="payable">Supplier bill — money you owe</option></select></div>
+                <div><label>Customer / supplier name</label><input value={invoiceParty} onChange={(event) => setInvoiceParty(event.target.value)} placeholder="Business or person name" required /></div>
+                <div><label>Invoice / bill number (optional)</label><input value={invoiceNumber} onChange={(event) => setInvoiceNumber(event.target.value)} placeholder="e.g. INV-001" /></div>
+                <div><label>Total amount ({currency})</label><input type="number" min="0.01" step="0.01" value={invoiceAmount} onChange={(event) => setInvoiceAmount(event.target.value)} placeholder="0.00" required /></div>
+                <div><label>Amount already paid ({currency})</label><input type="number" min="0" step="0.01" value={invoicePaid} onChange={(event) => setInvoicePaid(event.target.value)} placeholder="0.00" /></div>
+                <div><label>Issue date</label><input type="date" value={invoiceIssueDate} onChange={(event) => setInvoiceIssueDate(event.target.value)} /></div>
+                <div><label>Due date</label><input type="date" value={invoiceDueDate} onChange={(event) => setInvoiceDueDate(event.target.value)} /></div>
+              </div>
+              <p className="form-note">The outstanding balance is total amount minus amount already paid. This is not counted as available cash.</p>
+              <div className="form-actions"><button type="button" className="subtle-button" onClick={() => { setShowInvoiceForm(false); resetInvoiceForm(); }}>Cancel</button><button className="primary-button" disabled={savingInvoice}>{savingInvoice ? "Saving…" : editingInvoiceId ? "Save changes" : "Save invoice"}</button></div>
+            </form>}
+            <section className="panel data-panel"><div className="panel-heading"><div><h3>Invoices and bills</h3><p>Outstanding amounts are calculated as invoice amount less amount paid.</p></div></div>{invoices.length ? <div className="table-wrap"><table><thead><tr><th>PARTY</th><th>REFERENCE</th><th>TYPE</th><th>DUE DATE</th><th>STATUS</th><th className="align-right">TOTAL</th><th className="align-right">BALANCE</th><th className="align-right">ACTIONS</th></tr></thead><tbody>{invoices.map((item) => <tr key={item.id}><td><strong>{item.counterparty_name || "—"}</strong></td><td>{item.invoice_number || "—"}</td><td><span className={item.kind === "receivable" ? "type-pill income" : "type-pill expense"}>{item.kind}</span></td><td>{item.due_date || "—"}</td><td><span className="status-pill">{item.status.replace("_", " ")}</span></td><td className="align-right">{money(Number(item.amount), currency)}</td><td className="align-right"><strong>{money(Number(item.amount) - Number(item.amount_paid), currency)}</strong></td><td className="align-right"><div className="row-actions"><button className="row-action" title="Edit invoice" aria-label="Edit invoice" onClick={() => startEditingInvoice(item)}><Pencil size={14} /></button><button className="row-action danger" title="Delete invoice" aria-label="Delete invoice" disabled={deletingTransactionId === item.id} onClick={() => void handleDeleteInvoice(item)}><Trash2 size={14} /></button></div></td></tr>)}</tbody></table></div> : <EmptyState title="No invoices or bills yet" copy="Add a customer invoice or supplier bill to start tracking what is owed." action="Add first invoice" onAction={() => { resetInvoiceForm(); setShowInvoiceForm(true); }} />}</section></>}
           {page === "Loans & Liabilities" && !loadingData && <section className="panel data-panel"><div className="panel-heading"><div><h3>Loans and liabilities</h3><p>Outstanding principal is separate from future instalments and interest.</p></div></div>{loans.length ? <div className="table-wrap"><table><thead><tr><th>LENDER</th><th>LOAN</th><th>RATE</th><th>STATUS</th><th className="align-right">OUTSTANDING PRINCIPAL</th></tr></thead><tbody>{loans.map((item) => <tr key={item.id}><td><strong>{item.lender_name}</strong></td><td>{item.loan_name || "—"}</td><td>{Number(item.annual_interest_rate)}%</td><td><span className="status-pill">{item.status}</span></td><td className="align-right"><strong>{money(Number(item.outstanding_principal), currency)}</strong></td></tr>)}</tbody></table></div> : <EmptyState title="No loans recorded" copy="Add loans when we build the loan entry workflow. We will keep principal, interest and repayments distinct." />}</section>}
           {page === "Projects" && !loadingData && <section className="panel data-panel"><div className="panel-heading"><div><h3>Projects and contracts</h3><p>Track project value and delivery status without mixing it with cash received.</p></div></div>{projects.length ? <div className="table-wrap"><table><thead><tr><th>PROJECT</th><th>CUSTOMER</th><th>STATUS</th><th>EXPECTED END</th><th className="align-right">CONTRACT VALUE</th></tr></thead><tbody>{projects.map((item) => <tr key={item.id}><td><strong>{item.name}</strong></td><td>{item.customer_name || "—"}</td><td><span className="status-pill">{item.status.replace("_", " ")}</span></td><td>{item.expected_end_date || "—"}</td><td className="align-right"><strong>{money(Number(item.contract_value), currency)}</strong></td></tr>)}</tbody></table></div> : <EmptyState title="No projects added" copy="Projects are optional. Add them when you need to track contract value, customers and expected completion." />}</section>}
           {page === "Cash Flow" && !loadingData && <><div className="section-intro"><div><h2>Cash flow clarity</h2><p>Recorded money movement and outstanding commitments, kept separate.</p></div></div><div className="metric-grid three-metrics"><MetricCard label="Recorded net movement" value={money(metrics.net, currency)} note="Income less expenses recorded" icon={<Activity size={18} />} tone="blue" /><MetricCard label="Receivables not yet collected" value={money(metrics.receivable, currency)} note="Not available bank cash" icon={<ArrowDownLeft size={18} />} tone="green" /><MetricCard label="Payables not yet paid" value={money(metrics.payable, currency)} note="Outstanding commitments" icon={<ArrowUpRight size={18} />} tone="amber" /></div><div className="notice-card"><Wallet size={19} /><div><strong>Actual bank balance is not connected yet</strong><p>businessFA currently shows recorded transactions and pending invoices. It will not label expected payments as cash on hand. We can add bank balance entry and cash-flow forecasting in the next stage.</p></div></div></>}
