@@ -10,7 +10,7 @@ import { supabase } from "./lib/supabase";
 
 type Workspace = { id: string; name: string; currency_code: string; role: string };
 type Transaction = { id: string; kind: "income" | "expense"; amount: number; transaction_date: string; category: string | null; description: string | null; reference: string | null };
-type Invoice = { id: string; kind: "receivable" | "payable"; counterparty_name: string | null; invoice_number: string | null; amount: number; amount_paid: number; due_date: string | null; status: string };
+type Invoice = { id: string; kind: "receivable" | "payable"; counterparty_name: string | null; invoice_number: string | null; amount: number; amount_paid: number; issue_date: string | null; due_date: string | null; status: string };
 type Loan = { id: string; lender_name: string; loan_name: string | null; principal_amount: number; outstanding_principal: number; annual_interest_rate: number; status: string };
 type Project = { id: string; name: string; customer_name: string | null; status: string; contract_value: number; expected_end_date: string | null };
 type Page = "Overview" | "Transactions" | "Receivables & Payables" | "Loans & Liabilities" | "Projects" | "Cash Flow" | "Reports" | "Settings";
