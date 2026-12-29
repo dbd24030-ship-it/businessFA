@@ -50,3 +50,25 @@ button { font: inherit; cursor: pointer; }
 .next-step p { color: #8490a2; font-size: 12px; margin: 5px 0 0; }
 .coming-soon { margin-left: auto; color: #8a95a7; font-size: 10px; letter-spacing: 1px; font-weight: 700; }
 @media (max-width: 760px) { .auth-layout { grid-template-columns: 1fr; } .brand-panel { min-height: 300px; padding: 28px; } .brand-message { margin: 54px 0 28px; } .brand-message h1 { font-size: 37px; } .brand-message > p:last-child { font-size: 14px; } .panel-footer { display: none; } .auth-panel { min-height: 430px; padding: 58px 26px 55px; } .copyright { bottom: 15px; } .welcome-panel { margin: 58px auto; } }
+
+
+.onboarding-panel { max-width: 650px; margin: 72px auto; padding: 0 24px 60px; }
+.onboarding-panel h1 { font: 700 34px 'Manrope', sans-serif; letter-spacing: -1.2px; margin: 0 0 12px; color: #172033; }
+.onboarding-panel > .eyebrow { margin-bottom: 14px; }
+.setup-card { background: #fff; border: 1px solid #e5eaf1; border-radius: 14px; padding: 28px; margin-top: 30px; box-shadow: 0 8px 30px rgba(20,35,60,.04); }
+.setup-card h2 { font: 700 21px 'Manrope', sans-serif; margin: 0 0 8px; color: #172033; }
+.form-help { color: #7a879b; font-size: 13px; line-height: 1.6; margin: 0 0 24px; }
+.setup-card form { display: flex; flex-direction: column; gap: 10px; }
+.setup-card label { color: #344158; font-size: 12px; font-weight: 600; margin-top: 8px; }
+.setup-card input, .setup-card select { width: 100%; height: 48px; border: 1px solid #dce2eb; border-radius: 8px; background: #fff; color: #263247; padding: 0 13px; font: inherit; font-size: 14px; outline: none; }
+.setup-card input:focus, .setup-card select:focus { border-color: #718bd9; box-shadow: 0 0 0 3px rgba(82,117,216,.1); }
+.create-button { min-height: 49px; border: 0; border-radius: 8px; background: #4568c8; color: white; font-size: 14px; font-weight: 600; margin-top: 15px; }
+.create-button:disabled { opacity: .55; cursor: not-allowed; }
+.workspace-card { display: flex; align-items: center; gap: 14px; padding: 17px; background: white; border: 1px solid #e5eaf1; border-radius: 11px; margin-top: 14px; }
+.workspace-icon { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; color: #4568c8; background: #edf1fc; font-size: 20px; }
+.workspace-details { display: flex; flex-direction: column; gap: 4px; }
+.workspace-details strong { font-size: 14px; color: #263247; }
+.workspace-details span { font-size: 12px; color: #8591a3; text-transform: capitalize; }
+.loading-inline { display: flex; align-items: center; gap: 12px; color: #78859a; font-size: 13px; padding: 30px 0; }
+.loading-inline .loader { width: 20px; height: 20px; }
+@media (max-width: 760px) { .onboarding-panel { margin: 48px auto; } .onboarding-panel h1 { font-size: 29px; } .setup-card { padding: 21px; } }
