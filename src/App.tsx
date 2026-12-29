@@ -1,51 +1,123 @@
+import { useEffect, useState } from "react";
+import type { Session } from "@supabase/supabase-js";
+import { supabase } from "./lib/supabase";
 
 function App() {
-  return (
-    <div className="app">
-      <aside className="sidebar">
-        <h2>ClearLedger</h2>
-        <p>Financial Intelligence</p>
-        <nav>
-          <p>Overview</p>
-          <p>Projects</p>
-          <p>Transactions</p>
-          <p>Receivables & Payables</p>
-          <p>Loans & Liabilities</p>
-          <p>Cash Flow</p>
-          <p>AI Advisor</p>
-          <p>Reports</p>
-        </nav>
-      </aside>
+  const [session, setSession] = useState<Session | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [signingIn, setSigningIn] = useState(false);
+  const [errorMessage, setErrorMessage] = useState("");
 
-      <main className="dashboard">
-        <h1>Business Overview</h1>
-        <p>Welcome to your financial intelligence dashboard.</p>
+  useEffect(() => {
+    let mounted = true;
 
-        <section className="cards">
-          <div className="card">
-            <p>Available Cash</p>
-            <h2>₹8,50,000</h2>
-          </div>
-          <div className="card">
-            <p>Expected Receivables</p>
-            <h2>₹4,20,000</h2>
-          </div>
-          <div className="card">
-            <p>Outstanding Loans</p>
-            <h2>₹12,00,000</h2>
-          </div>
-          <div className="card">
-            <p>Upcoming Payments</p>
-            <h2>₹1,80,000</h2>
-          </div>
-        </section>
+    supabase.auth.getSession().then(({ data, error }) => {
+      if (!mounted) return;
+      if (error) setErrorMessage(error.message);
+      setSession(data.session);
+      setLoading(false);
+    });
 
-        <section className="card">
-          <h2>Financial Intelligence</h2>
-          <p>Your business financial overview will appear here.</p>
+    const { data: authListener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession);
+      setLoading(false);
+    });
+
+    return () => {
+      mounted = false;
+      authListener.subscription.unsubscribe();
+    };
+  }, []);
+
+  async function handleGoogleSignIn() {
+    setSigningIn(true);
+    setErrorMessage("");
+
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: "google",
+      options: {
+        redirectTo: window.location.origin,
+      },
+    });
+
+    if (error) {
+      setErrorMessage(error.message);
+      setSigningIn(false);
+    }
+  }
+
+  async function handleSignOut() {
+    setErrorMessage("");
+    const { error } = await supabase.auth.signOut();
+    if (error) setErrorMessage(error.message);
+  }
+
+  if (loading) {
+    return <main className="loading-screen"><div className="loader" /><p>Loading businessFA…</p></main>;
+  }
+
+  if (session) {
+    const user = session.user;
+    const displayName =
+      user.user_metadata?.full_name ||
+      user.user_metadata?.name ||
+      user.email?.split("@")[0] ||
+      "there";
+
+    return (
+      <main className="signed-in-screen">
+        <header className="topbar">
+          <a className="brand" href="/"><span className="brand-mark">b</span>businessFA</a>
+          <button className="text-button" onClick={handleSignOut}>Sign out</button>
+        </header>
+        <section className="welcome-panel">
+          <div className="success-icon">✓</div>
+          <p className="eyebrow">YOUR WORKSPACE STARTS HERE</p>
+          <h1>Welcome, {displayName}.</h1>
+          <p className="welcome-copy">Your Google account is connected. The next step is to set up your business workspace.</p>
+          <div className="account-card">
+            <span className="avatar">{displayName.charAt(0).toUpperCase()}</span>
+            <div><strong>{displayName}</strong><span>{user.email}</span></div>
+            <span className="connected-label">Connected</span>
+          </div>
+          <div className="next-step">
+            <span className="step-number">01</span>
+            <div><strong>Business setup</strong><p>We'll add your business name, currency and team members next.</p></div>
+            <span className="coming-soon">NEXT</span>
+          </div>
+          {errorMessage && <p className="error-message">{errorMessage}</p>}
         </section>
       </main>
-    </div>
+    );
+  }
+
+  return (
+    <main className="auth-layout">
+      <section className="brand-panel">
+        <div className="brand"><span className="brand-mark">b</span>businessFA</div>
+        <div className="brand-message">
+          <p className="eyebrow">BUSINESS FINANCIAL INTELLIGENCE</p>
+          <h1>See the full picture.<br /><span>Make better decisions.</span></h1>
+          <p>Understand your cash flow, commitments and financial position — all in one place.</p>
+        </div>
+        <p className="panel-footer">Clarity for every business.</p>
+      </section>
+
+      <section className="auth-panel">
+        <div className="auth-content">
+          <p className="eyebrow">WELCOME TO BUSINESSFA</p>
+          <h2>Sign in to your workspace</h2>
+          <p className="auth-description">Use your Google account to continue.</p>
+          <button className="google-button" onClick={handleGoogleSignIn} disabled={signingIn}>
+            <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5Z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.76 7.18l7.73 6C44.42 37.98 46.98 31.88 46.98 24.55Z"/><path fill="#FBBC05" d="M10.53 28.59A14.4 14.4 0 0 1 9.75 24c0-1.59.27-3.13.76-4.59l-7.98-6.2A23.9 23.9 0 0 0 0 24c0 3.87.93 7.54 2.56 10.78l7.97-6.19Z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.91-5.8l-7.73-6c-2.14 1.45-4.88 2.3-8.18 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48Z"/></svg>
+            {signingIn ? "Connecting to Google…" : "Continue with Google"}
+          </button>
+          {errorMessage && <p className="error-message">{errorMessage}</p>}
+          <p className="terms-copy">By continuing, you agree to use businessFA responsibly and keep your account secure.</p>
+        </div>
+        <p className="copyright">© {new Date().getFullYear()} businessFA</p>
+      </section>
+    </main>
   );
 }
 
