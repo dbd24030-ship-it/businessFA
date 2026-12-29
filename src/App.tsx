@@ -75,7 +75,7 @@ function App() {
     event.preventDefault();
     setErrorMessage("");
     setCreating(true);
-    const { data, error } = await supabase.rpc("create_business_workspace", {
+    const { error } = await supabase.rpc("create_business_workspace", {
       p_name: businessName.trim(),
       p_currency_code: currency,
     });
