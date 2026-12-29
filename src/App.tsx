@@ -4,12 +4,12 @@ import type { Session } from "@supabase/supabase-js";
 import {
   Activity, ArrowDownLeft, ArrowUpRight, Bell, BriefcaseBusiness, Building2,
   CalendarDays, ChevronDown, CircleHelp, CreditCard, FileText, LayoutDashboard,
-  LogOut, Plus, RefreshCw, Search, Settings, Wallet, X
+  LogOut, Pencil, Plus, RefreshCw, Search, Settings, Trash2, Wallet, X
 } from "lucide-react";
 import { supabase } from "./lib/supabase";
 
 type Workspace = { id: string; name: string; currency_code: string; role: string };
-type Transaction = { id: string; kind: "income" | "expense"; amount: number; transaction_date: string; category: string | null; description: string | null };
+type Transaction = { id: string; kind: "income" | "expense"; amount: number; transaction_date: string; category: string | null; description: string | null; reference: string | null };
 type Invoice = { id: string; kind: "receivable" | "payable"; counterparty_name: string | null; invoice_number: string | null; amount: number; amount_paid: number; due_date: string | null; status: string };
 type Loan = { id: string; lender_name: string; loan_name: string | null; principal_amount: number; outstanding_principal: number; annual_interest_rate: number; status: string };
 type Project = { id: string; name: string; customer_name: string | null; status: string; contract_value: number; expected_end_date: string | null };
@@ -50,6 +50,10 @@ function App() {
   const [txDate, setTxDate] = useState(new Date().toISOString().slice(0, 10));
   const [txCategory, setTxCategory] = useState("General");
   const [txDescription, setTxDescription] = useState("");
+  const [editingTransactionId, setEditingTransactionId] = useState("");
+  const [txSearch, setTxSearch] = useState("");
+  const [txKindFilter, setTxKindFilter] = useState<"all" | "income" | "expense">("all");
+  const [deletingTransactionId, setDeletingTransactionId] = useState("");
 
   const selectedBusiness = workspaces.find((item) => item.id === selectedBusinessId);
   const currency = selectedBusiness?.currency_code || "INR";
@@ -79,7 +83,7 @@ function App() {
     setLoadingData(true);
     setError("");
     const [tx, inv, loan, project] = await Promise.all([
-      supabase.from("transactions").select("id, kind, amount, transaction_date, category, description").eq("business_id", businessId).order("transaction_date", { ascending: false }).limit(100),
+      supabase.from("transactions").select("id, kind, amount, transaction_date, category, description, reference").eq("business_id", businessId).order("transaction_date", { ascending: false }).limit(100),
       supabase.from("invoices").select("id, kind, counterparty_name, invoice_number, amount, amount_paid, due_date, status").eq("business_id", businessId).order("due_date", { ascending: true }).limit(100),
       supabase.from("loans").select("id, lender_name, loan_name, principal_amount, outstanding_principal, annual_interest_rate, status").eq("business_id", businessId).order("created_at", { ascending: false }),
       supabase.from("projects").select("id, name, customer_name, status, contract_value, expected_end_date").eq("business_id", businessId).order("created_at", { ascending: false }),
@@ -127,30 +131,69 @@ function App() {
     if (signInError) { setError(signInError.message); setSigningIn(false); }
   }
 
+  function resetTransactionForm() {
+    setEditingTransactionId("");
+    setTxKind("income");
+    setTxAmount("");
+    setTxDate(new Date().toISOString().slice(0, 10));
+    setTxCategory("General");
+    setTxDescription("");
+  }
+
+  function startEditingTransaction(item: Transaction) {
+    setEditingTransactionId(item.id);
+    setTxKind(item.kind);
+    setTxAmount(String(item.amount));
+    setTxDate(item.transaction_date);
+    setTxCategory(item.category || "General");
+    setTxDescription(item.description || "");
+    setShowTransactionForm(true);
+    setError("");
+  }
+
   async function handleCreateTransaction(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!session?.user || !selectedBusinessId) return;
     const amount = Number(txAmount);
-    if (!Number.isFinite(amount) || amount <= 0) { setError("Enter an amount greater than zero."); return; }
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setError("Enter an amount greater than zero.");
+      return;
+    }
     setSavingTransaction(true);
     setError("");
-    const { error: insertError } = await supabase.from("transactions").insert({
+    const payload = {
       business_id: selectedBusinessId,
       kind: txKind,
       amount,
       transaction_date: txDate,
       category: txCategory.trim() || "General",
       description: txDescription.trim() || null,
-      created_by: session.user.id,
-    });
-    if (insertError) setError(insertError.message);
-    else {
+    };
+    const result = editingTransactionId
+      ? await supabase.from("transactions").update(payload).eq("id", editingTransactionId).eq("business_id", selectedBusinessId)
+      : await supabase.from("transactions").insert({ ...payload, created_by: session.user.id });
+    if (result.error) {
+      setError(result.error.message);
+    } else {
       setShowTransactionForm(false);
-      setTxAmount("");
-      setTxDescription("");
+      resetTransactionForm();
       await loadBusinessData(selectedBusinessId);
     }
     setSavingTransaction(false);
+  }
+
+  async function handleDeleteTransaction(item: Transaction) {
+    const confirmed = window.confirm("Delete this transaction? This will change the business financial totals.");
+    if (!confirmed) return;
+    setDeletingTransactionId(item.id);
+    setError("");
+    const { error: deleteError } = await supabase.from("transactions")
+      .delete()
+      .eq("id", item.id)
+      .eq("business_id", selectedBusinessId);
+    if (deleteError) setError(deleteError.message);
+    else await loadBusinessData(selectedBusinessId);
+    setDeletingTransactionId("");
   }
 
   async function handleSignOut() {
@@ -166,6 +209,15 @@ function App() {
     const outstandingLoans = loans.filter((item) => item.status === "active").reduce((sum, item) => sum + Number(item.outstanding_principal), 0);
     return { income, expense, net: income - expense, receivable, payable, outstandingLoans };
   }, [transactions, invoices, loans]);
+
+  const filteredTransactions = useMemo(() => {
+    const query = txSearch.trim().toLowerCase();
+    return transactions.filter((item) => {
+      const matchesType = txKindFilter === "all" || item.kind === txKindFilter;
+      const matchesSearch = !query || [item.description, item.category, item.reference].some((value) => (value || "").toLowerCase().includes(query));
+      return matchesType && matchesSearch;
+    });
+  }, [transactions, txSearch, txKindFilter]);
 
   if (authLoading) return <main className="loading-screen"><div className="loader" /><p>Loading businessFA…</p></main>;
 
@@ -216,7 +268,34 @@ function App() {
             <div className="dashboard-grid"><section className="panel recent-panel"><div className="panel-heading"><div><h3>Recent transactions</h3><p>Your latest recorded income and expenses</p></div><button className="subtle-button" onClick={() => setPage("Transactions")}>View all</button></div>{transactions.length ? <div className="table-wrap"><table><thead><tr><th>DESCRIPTION</th><th>CATEGORY</th><th>DATE</th><th className="align-right">AMOUNT</th></tr></thead><tbody>{transactions.slice(0, 6).map((item) => <tr key={item.id}><td><strong>{item.description || item.category || "Transaction"}</strong></td><td>{item.category || "—"}</td><td>{new Date(item.transaction_date + "T00:00:00").toLocaleDateString("en-IN")}</td><td className={item.kind === "income" ? "amount-positive align-right" : "amount-negative align-right"}>{item.kind === "income" ? "+" : "−"}{money(Number(item.amount), currency)}</td></tr>)}</tbody></table></div> : <EmptyState title="No transactions recorded yet" copy="Add your first income or expense to start building a financial picture." action="Add transaction" onAction={() => { setPage("Transactions"); setShowTransactionForm(true); }} />}</section>
               <section className="panel snapshot-panel"><div className="panel-heading"><div><h3>Business snapshot</h3><p>What needs your attention</p></div></div><SnapshotRow label="Open customer invoices" value={String(invoices.filter((item) => item.kind === "receivable" && !["paid", "cancelled"].includes(item.status)).length)} /><SnapshotRow label="Open supplier bills" value={String(invoices.filter((item) => item.kind === "payable" && !["paid", "cancelled"].includes(item.status)).length)} /><SnapshotRow label="Active loans" value={String(loans.filter((item) => item.status === "active").length)} /><SnapshotRow label="Active projects" value={String(projects.filter((item) => item.status === "active").length)} /><p className="snapshot-footnote">Figures are based only on information entered in businessFA. Pending invoices are not treated as available cash.</p></section></div>
           </>}
-          {page === "Transactions" && !loadingData && <><div className="section-intro"><div><h2>Income and expenses</h2><p>Record money that has actually moved in or out of the business.</p></div><button className="primary-button" onClick={() => setShowTransactionForm((value) => !value)}><Plus size={16} /> Add transaction</button></div>{showTransactionForm && <form className="transaction-form panel" onSubmit={handleCreateTransaction}><div className="form-title"><h3>New transaction</h3><button type="button" className="icon-button" onClick={() => setShowTransactionForm(false)}><X size={16} /></button></div><div className="form-grid"><div><label>Type</label><select value={txKind} onChange={(event) => setTxKind(event.target.value as "income" | "expense")}><option value="income">Income</option><option value="expense">Expense</option></select></div><div><label>Amount ({currency})</label><input type="number" min="0.01" step="0.01" value={txAmount} onChange={(event) => setTxAmount(event.target.value)} placeholder="0.00" required /></div><div><label>Date</label><input type="date" value={txDate} onChange={(event) => setTxDate(event.target.value)} required /></div><div><label>Category</label><input value={txCategory} onChange={(event) => setTxCategory(event.target.value)} placeholder="e.g. Materials, Sales" /></div><div className="form-span"><label>Description (optional)</label><input value={txDescription} onChange={(event) => setTxDescription(event.target.value)} placeholder="Add a short note" /></div></div><div className="form-actions"><button type="button" className="subtle-button" onClick={() => setShowTransactionForm(false)}>Cancel</button><button className="primary-button" disabled={savingTransaction}>{savingTransaction ? "Saving…" : "Save transaction"}</button></div></form>}<section className="panel data-panel">{transactions.length ? <div className="table-wrap"><table><thead><tr><th>DESCRIPTION</th><th>TYPE</th><th>CATEGORY</th><th>DATE</th><th className="align-right">AMOUNT</th></tr></thead><tbody>{transactions.map((item) => <tr key={item.id}><td><strong>{item.description || "—"}</strong></td><td><span className={item.kind === "income" ? "type-pill income" : "type-pill expense"}>{item.kind}</span></td><td>{item.category || "—"}</td><td>{new Date(item.transaction_date + "T00:00:00").toLocaleDateString("en-IN")}</td><td className={(item.kind === "income" ? "amount-positive" : "amount-negative") + " align-right"}>{money(Number(item.amount), currency)}</td></tr>)}</tbody></table></div> : <EmptyState title="Your transaction list is empty" copy="Start with a real income or expense. Invoices and expected payments belong in receivables and payables, not here." action="Add first transaction" onAction={() => setShowTransactionForm(true)} />}</section></>}
+          {page === "Transactions" && !loadingData && <><div className="section-intro"><div><h2>Income and expenses</h2><p>Record money that has actually moved in or out of the business.</p></div><button className="primary-button" onClick={() => { resetTransactionForm(); setShowTransactionForm((value) => !value); }}><Plus size={16} /> Add transaction</button></div>
+            {showTransactionForm && <form className="transaction-form panel" onSubmit={handleCreateTransaction}>
+              <div className="form-title"><h3>{editingTransactionId ? "Edit transaction" : "New transaction"}</h3><button type="button" className="icon-button" onClick={() => { setShowTransactionForm(false); resetTransactionForm(); }}><X size={16} /></button></div>
+              <div className="form-grid">
+                <div><label>Type</label><select value={txKind} onChange={(event) => setTxKind(event.target.value as "income" | "expense")}><option value="income">Income</option><option value="expense">Expense</option></select></div>
+                <div><label>Amount ({currency})</label><input type="number" min="0.01" step="0.01" value={txAmount} onChange={(event) => setTxAmount(event.target.value)} placeholder="0.00" required /></div>
+                <div><label>Date</label><input type="date" value={txDate} onChange={(event) => setTxDate(event.target.value)} required /></div>
+                <div><label>Category</label><input value={txCategory} onChange={(event) => setTxCategory(event.target.value)} placeholder="e.g. Materials, Sales" required /></div>
+                <div className="form-span"><label>Description (optional)</label><input value={txDescription} onChange={(event) => setTxDescription(event.target.value)} placeholder="Add a short note" /></div>
+              </div>
+              <div className="form-actions"><button type="button" className="subtle-button" onClick={() => { setShowTransactionForm(false); resetTransactionForm(); }}>Cancel</button><button className="primary-button" disabled={savingTransaction}>{savingTransaction ? "Saving…" : editingTransactionId ? "Save changes" : "Save transaction"}</button></div>
+            </form>}
+            <section className="panel data-panel">
+              <div className="table-toolbar">
+                <div className="table-search"><Search size={15} /><input value={txSearch} onChange={(event) => setTxSearch(event.target.value)} placeholder="Search description or category" aria-label="Search transactions" /></div>
+                <select className="filter-select" value={txKindFilter} onChange={(event) => setTxKindFilter(event.target.value as "all" | "income" | "expense")} aria-label="Filter transaction type"><option value="all">All transactions</option><option value="income">Income only</option><option value="expense">Expenses only</option></select>
+                <span className="result-count">{filteredTransactions.length} of {transactions.length}</span>
+              </div>
+              {filteredTransactions.length ? <div className="table-wrap"><table><thead><tr><th>DESCRIPTION</th><th>TYPE</th><th>CATEGORY</th><th>DATE</th><th className="align-right">AMOUNT</th><th className="align-right">ACTIONS</th></tr></thead><tbody>{filteredTransactions.map((item) => <tr key={item.id}>
+                <td><strong>{item.description || "—"}</strong>{item.reference && <small className="transaction-reference">Ref: {item.reference}</small>}</td>
+                <td><span className={item.kind === "income" ? "type-pill income" : "type-pill expense"}>{item.kind}</span></td>
+                <td>{item.category || "—"}</td>
+                <td>{new Date(item.transaction_date + "T00:00:00").toLocaleDateString("en-IN")}</td>
+                <td className={(item.kind === "income" ? "amount-positive" : "amount-negative") + " align-right"}>{item.kind === "income" ? "+" : "−"}{money(Number(item.amount), currency)}</td>
+                <td className="align-right"><div className="row-actions"><button className="row-action" title="Edit transaction" aria-label="Edit transaction" onClick={() => startEditingTransaction(item)}><Pencil size={14} /></button><button className="row-action danger" title="Delete transaction" aria-label="Delete transaction" disabled={deletingTransactionId === item.id} onClick={() => void handleDeleteTransaction(item)}><Trash2 size={14} /></button></div></td>
+              </tr>)}</tbody></table></div> : transactions.length ? <EmptyState title="No matching transactions" copy="Try a different search term or transaction type." /> : <EmptyState title="Your transaction list is empty" copy="Start with a real income or expense. Invoices and expected payments belong in receivables and payables, not here." action="Add first transaction" onAction={() => { resetTransactionForm(); setShowTransactionForm(true); }} />}
+            </section>
+          </>}
           {page === "Receivables & Payables" && !loadingData && <><div className="section-intro"><div><h2>Money owed to and by your business</h2><p>Track invoices separately from money already received or paid.</p></div></div><div className="metric-grid two-metrics"><MetricCard label="Outstanding receivables" value={money(metrics.receivable, currency)} note="Expected from customers" icon={<ArrowDownLeft size={18} />} tone="green" /><MetricCard label="Outstanding payables" value={money(metrics.payable, currency)} note="Due to suppliers and others" icon={<ArrowUpRight size={18} />} tone="amber" /></div><section className="panel data-panel"><div className="panel-heading"><div><h3>Invoices and bills</h3><p>Outstanding amounts are calculated as invoice amount less amount paid.</p></div></div>{invoices.length ? <div className="table-wrap"><table><thead><tr><th>PARTY</th><th>REFERENCE</th><th>TYPE</th><th>DUE DATE</th><th>STATUS</th><th className="align-right">BALANCE</th></tr></thead><tbody>{invoices.map((item) => <tr key={item.id}><td><strong>{item.counterparty_name || "—"}</strong></td><td>{item.invoice_number || "—"}</td><td>{item.kind}</td><td>{item.due_date || "—"}</td><td><span className="status-pill">{item.status.replace("_", " ")}</span></td><td className="align-right"><strong>{money(Number(item.amount) - Number(item.amount_paid), currency)}</strong></td></tr>)}</tbody></table></div> : <EmptyState title="No invoices or bills yet" copy="When we add invoice entry, customer dues and supplier commitments will appear here." />}</section></>}
           {page === "Loans & Liabilities" && !loadingData && <section className="panel data-panel"><div className="panel-heading"><div><h3>Loans and liabilities</h3><p>Outstanding principal is separate from future instalments and interest.</p></div></div>{loans.length ? <div className="table-wrap"><table><thead><tr><th>LENDER</th><th>LOAN</th><th>RATE</th><th>STATUS</th><th className="align-right">OUTSTANDING PRINCIPAL</th></tr></thead><tbody>{loans.map((item) => <tr key={item.id}><td><strong>{item.lender_name}</strong></td><td>{item.loan_name || "—"}</td><td>{Number(item.annual_interest_rate)}%</td><td><span className="status-pill">{item.status}</span></td><td className="align-right"><strong>{money(Number(item.outstanding_principal), currency)}</strong></td></tr>)}</tbody></table></div> : <EmptyState title="No loans recorded" copy="Add loans when we build the loan entry workflow. We will keep principal, interest and repayments distinct." />}</section>}
           {page === "Projects" && !loadingData && <section className="panel data-panel"><div className="panel-heading"><div><h3>Projects and contracts</h3><p>Track project value and delivery status without mixing it with cash received.</p></div></div>{projects.length ? <div className="table-wrap"><table><thead><tr><th>PROJECT</th><th>CUSTOMER</th><th>STATUS</th><th>EXPECTED END</th><th className="align-right">CONTRACT VALUE</th></tr></thead><tbody>{projects.map((item) => <tr key={item.id}><td><strong>{item.name}</strong></td><td>{item.customer_name || "—"}</td><td><span className="status-pill">{item.status.replace("_", " ")}</span></td><td>{item.expected_end_date || "—"}</td><td className="align-right"><strong>{money(Number(item.contract_value), currency)}</strong></td></tr>)}</tbody></table></div> : <EmptyState title="No projects added" copy="Projects are optional. Add them when you need to track contract value, customers and expected completion." />}</section>}
